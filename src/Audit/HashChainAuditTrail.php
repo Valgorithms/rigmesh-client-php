@@ -150,27 +150,59 @@ final class HashChainAuditTrail
     }
 
     /**
+     * Reads only the trailing non-empty JSONL entry in O(1) amortized I/O and refuses to
+     * silently reset a corrupted non-empty hash chain to GENESIS_HASH.
+     *
      * @param resource $fh
      */
     private function readLastHash($fh): string
     {
-        rewind($fh);
-        $lastLine = '';
-        while (($line = fgets($fh)) !== false) {
-            $trimmed = trim($line);
-            if ($trimmed !== '') {
-                $lastLine = $trimmed;
-            }
+        $stat = fstat($fh);
+        $size = is_array($stat) ? (int) ($stat['size'] ?? 0) : 0;
+        if ($size <= 0) {
+            return self::GENESIS_HASH;
         }
+
+        $window = min($size, 8192);
+        $lastLine = '';
+        while (true) {
+            if (fseek($fh, -$window, SEEK_END) !== 0) {
+                throw new RuntimeException('Failed to seek audit trail tail.');
+            }
+            $chunk = stream_get_contents($fh);
+            if (!is_string($chunk)) {
+                throw new RuntimeException('Failed to read audit trail tail.');
+            }
+            $trimmedChunk = rtrim($chunk, "\r\n");
+            if ($trimmedChunk === '') {
+                if ($window >= $size) {
+                    return self::GENESIS_HASH;
+                }
+                $window = min($size, $window * 2);
+                continue;
+            }
+            $nlPos = strrpos($trimmedChunk, "\n");
+            if ($nlPos !== false) {
+                $lastLine = trim(substr($trimmedChunk, $nlPos + 1));
+                break;
+            }
+            if ($window >= $size) {
+                $lastLine = trim($trimmedChunk);
+                break;
+            }
+            $window = min($size, $window * 2);
+        }
+
         if ($lastLine === '') {
             return self::GENESIS_HASH;
         }
+
         $decoded = json_decode($lastLine, true);
         if (is_array($decoded) && is_string($decoded['hash'] ?? null) && preg_match('/^[a-f0-9]{64}$/D', $decoded['hash']) === 1) {
             return $decoded['hash'];
         }
 
-        return self::GENESIS_HASH;
+        throw new RuntimeException('Corrupted tail entry in hash-chain audit trail.');
     }
 
     private static function assertNotSymlinkPath(string $path): void

@@ -336,20 +336,24 @@ final class RigmeshIpcClient
     /** @return PromiseInterface<array<string, mixed>> */
     public function storageList(string $share, string $path = ''): PromiseInterface
     {
-        return $this->requestHeader('storage-list', ['share' => $share, 'path' => $path]);
+        return $this->requestHeader('storage-list', ['share_id' => $share, 'path' => $path]);
     }
 
     /** @return PromiseInterface<array<string, mixed>> */
-    public function storageStat(string $share, string $path): PromiseInterface
+    public function storageStat(string $share, string $path, bool $includeHash = false): PromiseInterface
     {
-        return $this->requestHeader('storage-stat', ['share' => $share, 'path' => $path]);
+        return $this->requestHeader('storage-stat', [
+            'share_id' => $share,
+            'path' => $path,
+            'include_hash' => $includeHash,
+        ]);
     }
 
     /** @return PromiseInterface<Rm01Frame> */
     public function storageRead(string $share, string $path, int $offset = 0, int $length = 65536): PromiseInterface
     {
         return $this->request('storage-read', [
-            'share' => $share,
+            'share_id' => $share,
             'path' => $path,
             'offset' => $offset,
             'length' => $length,
@@ -360,7 +364,7 @@ final class RigmeshIpcClient
     public function storageWrite(string $share, string $path, string $data, int $offset = 0, bool $truncate = false): PromiseInterface
     {
         return $this->requestHeader('storage-write', [
-            'share' => $share,
+            'share_id' => $share,
             'path' => $path,
             'offset' => $offset,
             'truncate' => $truncate,
@@ -368,9 +372,13 @@ final class RigmeshIpcClient
     }
 
     /** @return PromiseInterface<array<string, mixed>> */
-    public function storageDelete(string $share, string $path): PromiseInterface
+    public function storageDelete(string $share, string $path, bool $recursive = false): PromiseInterface
     {
-        return $this->requestHeader('storage-delete', ['share' => $share, 'path' => $path]);
+        return $this->requestHeader('storage-delete', [
+            'share_id' => $share,
+            'path' => $path,
+            'recursive' => $recursive,
+        ]);
     }
 
     /**

@@ -171,4 +171,51 @@ final class RigmeshIpcClientTest extends TestCase
 
         self::assertSame('job.cancel', $out['echo_op'] ?? null);
     }
+
+    public function testStorageMethodsSendShareIdAndAuditTrailValidatesTailInConstantTime(): void
+    {
+        $loop = new StreamSelectLoop();
+        $ep = new IpcEndpoint('127.0.0.1', 45999, str_repeat('ab', 32));
+        $captured = [];
+        $client = new RigmeshIpcClient(
+            $ep,
+            $loop,
+            transport: static function (Rm01Frame $frame) use (&$captured): Rm01Frame {
+                $captured[] = $frame;
+
+                return new Rm01Frame(['ok' => true], 'payload-ok');
+            },
+        );
+
+        $client->storageList('models', 'v1');
+        $client->storageStat('models', 'v1/w.bin', includeHash: true);
+        $client->storageRead('models', 'v1/w.bin', 16, 32);
+        $client->storageWrite('models', 'v1/w.bin', 'abc', 0, true);
+        $client->storageDelete('models', 'v1/old', recursive: true);
+        $loop->run();
+
+        self::assertCount(5, $captured);
+        foreach ($captured as $idx => $frame) {
+            self::assertSame('models', $frame->header['share_id'] ?? null, "Frame #{$idx} must carry share_id");
+            self::assertArrayNotHasKey('share', $frame->header);
+        }
+        self::assertTrue($captured[1]->header['include_hash'] ?? false);
+        self::assertTrue($captured[4]->header['recursive'] ?? false);
+
+        $tmpLog = sys_get_temp_dir() . DIRECTORY_SEPARATOR . 'rigmesh-audit-tail-' . bin2hex(random_bytes(4)) . '.jsonl';
+        try {
+            $trail = new \Valgorithms\Rigmesh\Client\Audit\HashChainAuditTrail($tmpLog);
+            $trail->record('operator', 'op.one', ['blob' => str_repeat('x', 12000)]);
+            $trail->record('operator', 'op.two', ['ok' => true]);
+            $verified = $trail->verify();
+            self::assertTrue($verified['ok']);
+            self::assertSame(2, $verified['entries']);
+
+            file_put_contents($tmpLog, "{corrupted-json-tail\n", FILE_APPEND);
+            $this->expectException(\RuntimeException::class);
+            $trail->record('operator', 'op.three', ['must_fail' => true]);
+        } finally {
+            @unlink($tmpLog);
+        }
+    }
 }
